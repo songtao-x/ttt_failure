@@ -1,0 +1,54 @@
+eval:
+  enabled: false
+kl_loss:
+  chunk_size: 128
+  reference: base
+  weight: 3.0
+loop:
+  k: 8
+  max_iters: 512
+lora:
+  alpha: 64
+  dropout: 0.0
+  layers_to_transform: null
+  r: 32
+  target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+nl_loss:
+  alpha: 0.25
+  chunk_size: 128
+  gate:
+    max_token_prob: 0.95
+    mode: entropy_percentile
+    seed: 1000
+    top_fraction: 0.2
+  mask: all_gen
+  prob_clip: 1.0e-06
+  variant: selective_smo
+  weight_scheme: uniform
+optim:
+  bf16: true
+  grad_checkpointing: true
+  lr: 0.0001
+  max_grad_norm: 1.0
+  max_seq_len: 10240
+  micro_batch_size: 1
+  optimizer: adamw8bit
+  weight_decay: 0.0
+sampling:
+  dtype: bfloat16
+  gpu_memory_utilization: 0.45
+  logprobs_top_k: 20
+  max_lora_rank: 32
+  max_model_len: 20480
+  max_new_tokens: 16384
+  max_num_batched_tokens: 8192
+  max_num_seqs: 16
+  seed_base: 1000
+  temperature: 0.6
+  tensor_parallel_size: 4
+  top_k: -1
+  top_p: 0.95

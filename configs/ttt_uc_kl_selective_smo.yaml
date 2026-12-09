@@ -1,0 +1,58 @@
+# Temporary selective-SMO profile: top-20% entropy with confidence protection.
+# alpha=1 with gate.mode=all gives an NL control under the NEW packing/dropout.
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj]
+  layers_to_transform: null
+
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 10240
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 1024
+
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.45
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+
+nl_loss:
+  variant: selective_smo
+  alpha: 0.5
+  chunk_size: 128
+  prob_clip: 1.0e-6
+  mask: all_gen
+  weight_scheme: uniform
+  gate:
+    mode: entropy_percentile
+    top_fraction: 0.20
+    max_token_prob: 0.95
+    seed: 1000
+
+kl_loss:
+  weight: 1.0
+  reference: base
+  chunk_size: 128
+
+eval:
+  enabled: false

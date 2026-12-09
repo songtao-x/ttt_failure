@@ -1,0 +1,86 @@
+# ===========================================================================
+# SDPO-MATH, BINARY-FEEDBACK ABLATION                       created 2026-08-25
+# ===========================================================================
+# EXACTLY ttt_uc_sdpo_math_paper__4k_p95.yaml with ONE line changed:
+#     sdpo.feedback_mode: binary
+# (verified by diff -- see scripts/ttt/_verify_sdpo_math_binary.py).
+#
+# Math twin of ttt_uc_sdpo_binary__4k_p95.yaml. The paper setting is held fixed
+# and `f` is reduced to the bare wrong-answer verdict -- the same single bit
+# vanilla TTT already trains on, delivered through SDPO's machinery. It answers
+# "is SDPO-math's lift the CONTENT of the self-critique, or just re-prompting a
+# stopgrad EMA teacher with a longer context?"
+#
+# The critique is STILL GENERATED under binary mode and still logged
+# (critique_chars / feedback_mode in the per-iteration info), it is simply not
+# rendered into `f`. That keeps the per-iteration GPU cost matched, so neither
+# arm buys extra iterations inside the same 12h walltime.
+# Same three deltas from ttt_uc_sdpo_math__4k_p95.yaml:
+#   sdpo.teacher_ema: 0.99  -- the paper's regularized self-teacher. Without it
+#       teacher and student share weights and a delta policy is a zero-loss,
+#       ZERO-GRADIENT fixed point (measured: L=0.0/|grad|=9.7e-09 at top1_p=0.99
+#       vs L=3.10/|grad|=1.4e-02 with a lagged teacher).
+#   kl_loss.weight: 0.0     -- the paper uses no reference-policy KL anchor.
+#   loop.k: 8               -- per user instruction (paper test-time batch: 16).
+# gpu_memory_utilization 0.30: two full forwards per step.
+# ===========================================================================
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  layers_to_transform: null
+optim:
+  lr: 0.0001
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 10240
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+loop:
+  k: 8
+  max_iters: 1024
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.3
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+sdpo:
+  divergence: rkl
+  feedback_temperature: 0.2
+  feedback_top_p: 0.9
+  feedback_top_k: -1
+  feedback_max_new_tokens: 384
+  feedback_seed_offset: 900000
+  include_checker_verdict: true
+  max_problem_chars: 6000
+  max_response_chars: 8000
+  max_feedback_chars: 1500
+  teacher_ema: 0.99
+  feedback_mode: binary
+kl_loss:
+  weight: 0.0
+  reference: base
+  chunk_size: 512
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000

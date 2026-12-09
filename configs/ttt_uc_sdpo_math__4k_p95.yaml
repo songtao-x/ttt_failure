@@ -1,0 +1,84 @@
+# ---------------------------------------------------------------------------
+# TTT-PROFILE ALIGNMENT (2026-08-05): lora/optim/sampling capacity matches
+# the tuned TTT arm exactly (r=32, alpha=64, ALL layers, max_seq_len=10240,
+# max_lora_rank=32, gpu_mem_util=0.45) so baseline-vs-TTT comparisons differ
+# only in the loss term. Older asymmetric SDPO-math configs were removed to
+# prevent accidental reuse. Use ttt_uc_sdpo_math_kl1__4k_p95.yaml for the
+# KL=1 ablation; this default config is the paper SDPO objective with no KL
+# anchor.
+# ---------------------------------------------------------------------------
+# Until-correct TTT with SDPO for math via self-generated feedback.
+#
+# The verifier supplies only the scalar grade. For every all-wrong iteration,
+# the current LoRA-backed model is prompted again to critique each failed
+# rollout without seeing the gold answer. That critique becomes `f` in:
+#
+#   L_SDPO = sum_t KL( pi_theta(. | x, y_<t) || stopgrad(pi_theta(. | x, f, y_<t)) )
+#
+# The optional checker verdict below is only the one-bit signal already used by
+# the loop; no reference answer or solution is included in the feedback prompt.
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+  layers_to_transform: null   # ALL layers (matches tuned TTT arm)
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  # Teacher prompt = original math prompt + generated feedback, so keep the
+  # larger SDPO/OPSD context budget while preserving a 4k sampling budget.
+  max_seq_len: 10240
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 1024
+
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.30   # teacher/reference forward needs trainer headroom (OOM at 0.45)
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+sdpo:
+  # Paper objective: KL(student || stopgrad(self-teacher)).
+  divergence: "rkl"
+
+  # Self-feedback generation. Low temperature keeps the judge critique stable;
+  # max_feedback_chars caps the extra teacher context.
+  feedback_temperature: 0.2
+  feedback_top_p: 0.9
+  feedback_top_k: -1
+  feedback_max_new_tokens: 384
+  feedback_seed_offset: 900000
+  include_checker_verdict: true
+  max_problem_chars: 6000
+  max_response_chars: 8000
+  max_feedback_chars: 1500
+
+kl_loss:
+  # The SDPO paper uses no KL anchor; set nonzero only as a stability ablation.
+  weight: 0.0
+  reference: "base"
+  chunk_size: 512
+
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000

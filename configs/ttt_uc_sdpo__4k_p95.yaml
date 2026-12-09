@@ -1,0 +1,150 @@
+# ---------------------------------------------------------------------------
+# TTT-PROFILE ALIGNMENT (2026-08-05): lora/optim/sampling capacity now matches
+# the tuned TTT arm exactly (r=32, alpha=64, ALL layers, max_seq_len=10240,
+# max_lora_rank=32, gpu_mem_util=0.45) so baseline-vs-TTT comparisons differ
+# only in the loss term. kl_loss.weight pinned to 1.0 for the same reason.
+# Previous asymmetric profile (r=8/alpha=16/layers 21-27/msl 4096) preserved
+# in the sibling *.pre_ttt_profile.bak file.
+# ---------------------------------------------------------------------------
+# ===========================================================================
+# PROJECT-STANDARD envelope fork of ttt_uc_sdpo__4k.yaml  (created 2026-07-31)
+# Differs ONLY in the sampling block: top_p 0.9 -> 0.95, max_model_len
+# 16384 -> 20480 (so max_new_tokens=16384 is actually reachable).
+# The original ttt_uc_sdpo__4k.yaml is kept unchanged so the completed 0.9 runs stay
+# reproducible. Runs from this config MUST use a distinct run name.
+# ===========================================================================
+# Until-correct TTT with Self-Distillation Policy Optimization
+# (SDPO baseline, arXiv:2601.20802 "Reinforcement Learning via
+# Self-Distillation", Hubotter et al.).
+#
+#   L_SDPO = sum_t KL( pi_theta(. | x, y_<t) || stopgrad(pi_theta(. | x, f, y_<t)) )
+#
+# One checkpoint, ONE set of weights, two contexts. STUDENT = the LoRA policy
+# on the plain problem x. SELF-TEACHER = the SAME LoRA policy (adapter ON,
+# current weights, stopgrad) additionally conditioned on `f`, the environment's
+# rich textual feedback about that rollout. Rollouts y are sampled on-policy
+# from the student.
+#
+# CODE ONLY. `f` is the judge's report -- verdict, first failing test, expected
+# vs actual output, stderr, TLE -- produced by ttt/ttt/code_feedback.py by
+# re-executing the rollout's own program. Math datasets here emit only a grade,
+# and the paper's scalar-reward fallback ("use a successful rollout from the
+# same batch as feedback") cannot fire in the until-correct loop, which STOPS
+# the moment any rollout is correct, so every training step sees k-for-k
+# failures with no success to condition on. The runner refuses non-code
+# datasets rather than train on an identically-zero loss.
+#
+# NO DEGENERATE ARM, unlike vanilla OPSD. That baseline died because a freshly
+# reset LoRA made teacher and student bit-identical. Here the two distributions
+# differ by CONTEXT (f present vs absent), never by weights, so the loss is
+# informative from iteration 0 -- including before the first gradient step.
+#
+# SUPERVISION LADDER (state which rung you compare on):
+#   vanilla TTT / NSR / entropy-min : 1 bit, gold never enters the gradient
+#   SDPO (this config)              : the judge's report on the model's OWN
+#                                     program, plus the expected output of the
+#                                     single first failing test
+#   OPSD-privileged                 : oracle context handed to the teacher
+# SDPO sits strictly between them. Not like-for-like with vanilla TTT; also not
+# an oracle -- no reference solution or gold answer is ever shown.
+#
+# COST: ~2x forward passes (teacher on the longer sequence + student), plus a
+# third adapter-off pass only if kl_loss.weight > 0, plus one extra sandboxed
+# execution per failed rollout (negligible next to generating 16k tokens).
+#
+# TRUNCATION / max_seq_len -- why this matches ttt_uc_opsd_priv__4k.yaml.
+# The teacher prompt is longer than the student prompt and neither may be
+# clipped (that would invalidate the offsets aligning them), so the completion
+# budget is max_seq_len - max(len(student prompt), len(teacher prompt)).
+# 6144 is carried over from OPSD-priv deliberately, so the two
+# distillation-style baselines train on the same token budget and are directly
+# comparable. Measured student prompts on the code zerocor sets peak at ~1300
+# tokens; the feedback suffix is capped at max_total_chars=1500 (~500 tokens),
+# so teacher prompts stay under ~1900 and the completion budget stays >= ~4200
+# -- at or above the ~4k the other baselines effectively train on.
+# Over-long rollouts keep their TAIL, matching where every other runner trains.
+#
+# All other non-loss hyperparameters (lora/loop/sampling/eval and the rest of
+# optim) are IDENTICAL to ttt_uc_opsd_priv__4k.yaml / ttt_uc_ts_opsd__4k.yaml /
+# ttt_uc_entropy_min__4k.yaml.
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+  layers_to_transform: null   # ALL layers (matches tuned TTT arm)
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 10240
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 1024
+
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.30   # teacher/reference forward needs trainer headroom (OOM at 0.45)
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+sdpo:
+  # The paper's loss is KL(student || stopgrad(teacher)) -- student first, i.e.
+  # "rkl" in the shared opsd_distill_loss kernel. "fkl"/"jsd" exist as
+  # ablations but are NOT the published objective.
+  divergence: "rkl"
+
+  # --- feedback generation (ttt/ttt/code_feedback.py) ---
+  # Wall-clock cap per test-case execution. Floored at gold_answer.time_limit+1
+  # for codeforces, exactly as the grader does, so a TLE verdict in the
+  # feedback means the same thing as a TLE in the grade.
+  exec_timeout_s: 8.0
+  # Stop after this many test cases when hunting for the first failure (stdin
+  # problems only; the functional harness runs the whole suite in one
+  # subprocess). This can only ever ADD cost relative to grading when it does
+  # NOT bind -- the grader already runs every case up to the first failure --
+  # so the extra execution is bounded by 1x the grading cost. Measured on the
+  # LCB v5 zerocor set, a cap of 8 was too low: pid abc374_d fails past case 8
+  # of 44, which would have degraded its feedback to the vague "passed the
+  # first 8" wording instead of naming the failing test.
+  max_cases: 32
+  # Size caps. On the codeforces zerocor set gold_answer reaches 1.9 MB (pid
+  # 1347_E) and a single test's stdout can be megabytes -- rendering one
+  # verbatim would push the problem itself out of max_model_len. These caps
+  # are load-bearing, not cosmetic.
+  max_chars_per_field: 400
+  max_total_chars: 1500
+
+kl_loss:
+  # 0.0 -- the paper applies no KL anchor; the self-teacher is the regulariser.
+  # COLLAPSE RISK, same caveat as the NSR/entropy-min original configs: the
+  # paper's budget is short, whereas this loop can grind up to max_iters=1024
+  # steps on ONE problem. `iteration_degraded()` early-stop is the only safety
+  # net; a run that degrades before solving is a documented failure mode, not
+  # a bug.
+  weight: 1.0
+  reference: "base"
+  # 512 (not 1024) -- offsets the larger max_seq_len in the loss peak, matching
+  # ttt_uc_opsd_priv__4k.yaml.
+  chunk_size: 512
+
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000

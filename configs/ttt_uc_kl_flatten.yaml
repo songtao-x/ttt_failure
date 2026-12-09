@@ -1,0 +1,60 @@
+# Until-correct TTT with nl_flatten + KL anchor.
+#   L = nl_flatten_loss(...) + kl_loss.weight * KL(policy || ref)
+# KL is computed against the adapter-disabled forward pass (LoRA OFF).
+
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.05
+  target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+  layers_to_transform: [21, 22, 23, 24, 25, 26, 27]
+
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 4096
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 64
+
+sampling:
+  temperature: 0.6
+  top_p: 0.9
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.25
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 16384
+  dtype: bfloat16
+  max_lora_rank: 8
+
+nl_loss:
+  variant: "nl_flatten"
+  alpha: 0.3
+  beta: 0.3
+  nl_alpha: 0.5
+  mask: "all_gen"
+  weight_scheme: "uniform"
+  prob_clip: 1.0e-6
+
+kl_loss:
+  weight: 0.1
+  reference: "base"
+  chunk_size: 1024
+
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000

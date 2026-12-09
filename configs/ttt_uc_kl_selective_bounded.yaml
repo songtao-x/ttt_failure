@@ -1,0 +1,59 @@
+# Temporary selective-bounded profile: top-20% entropy with confidence protection.
+# L = mean_over_original_generated_tokens[g * p_y**alpha + beta * KL(p || base)]
+# Uses run_ttt_uc_kl_smo; artifacts default to $SCRATCH/ttt/runs.
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0  # deterministic gate/anchor; update also disables dropout
+  target_modules: [q_proj, k_proj, v_proj, o_proj]
+  layers_to_transform: null
+
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 10240  # retain prompt + FIRST completion tokens, without splicing
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 1024
+
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20  # historical rollout diagnostics only; NOT used for gating
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.45
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+
+nl_loss:
+  variant: selective_bounded
+  alpha: 0.5
+  chunk_size: 128  # full-vocabulary entropy and losses accumulated in FP32
+  prob_clip: 1.0e-6
+  mask: all_gen
+  weight_scheme: uniform
+  gate:
+    mode: entropy_percentile
+    top_fraction: 0.20    # per-rollout budget; no absolute entropy floor
+    max_token_prob: 0.95   # veto confident sampled tokens
+    seed: 1000            # random_matched control only
+
+kl_loss:
+  weight: 1.0
+  reference: base
+  chunk_size: 128
+
+eval:
+  enabled: false  # until-correct training; success stops updates immediately

@@ -1,0 +1,35 @@
+# Benchmark inputs, results, caches, and logs
+/datasets/
+/runs/
+/outputs/
+/logs/
+/log/
+/.hf-cache/
+/.cache/
+slurm-*.out
+*.log
+
+# Model artifacts and local configuration
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.pem
+*.key
+.env
+.env.*
+/.aws/
+/.agents/
+/.claude/
+/.codex/
+
+# Python environments and build artifacts
+/.venv/
+/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+/build/
+/dist/

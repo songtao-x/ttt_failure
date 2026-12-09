@@ -1,0 +1,57 @@
+# Until-correct TTT with NL objective.
+# Per problem: sample k=4 (one per GPU with TP=4 vLLM). If any is correct,
+# stop and move to the next problem. Otherwise NL-update on the 4 failed
+# rollouts and loop, up to max_iters.
+
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.05
+  target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+  # Last 1/4 of Qwen2.5-7B's 28 layers. null = all layers.
+  layers_to_transform: [21, 22, 23, 24, 25, 26, 27]
+
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1       # keep HF update small enough to coexist with vLLM on GPU 0
+  max_seq_len: 4096
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit       # adamw | adamw8bit (8-bit halves optimizer state)
+
+loop:
+  k: 4
+  max_iters: 64            # safety cap if problem is never solved
+
+sampling:
+  temperature: 0.6
+  top_p: 0.9
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.25
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 16384
+  dtype: bfloat16
+  max_lora_rank: 8
+
+nl_loss:
+  mask: "all_gen"
+  weight_scheme: "uniform"
+  prob_clip: 1.0e-6
+
+# Post-TTT evaluation. Pre-eval is dropped: training-time metrics
+# (first_correct_idx_train, n_correct_train, solve_train) come from
+# rollouts.jsonl. Post-eval samples with the FINAL adapter, in batches,
+# stopping at the first correct sample or when max_eval_samples is reached.
+eval:
+  enabled: true
+  max_eval_samples: 1024     # post-eval budget (matches K8 training budget)
+  eval_batch_size: 16        # vLLM batch per round for adaptive stop
+  local_batch_size: 4        # aggregate batch summary every N problems
+  seed_base: 500000          # eval seeds disjoint from training seeds

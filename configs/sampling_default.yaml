@@ -1,0 +1,58 @@
+# ============================================================================
+# PROJECT-STANDARD SAMPLING ENVELOPE  (set 2026-07-31)
+# ============================================================================
+# Every new sampling or TTT run uses this envelope unless there is a stated
+# reason not to. Base-model runs and the TTT runs they are compared against
+# MUST use identical values — mismatched envelopes were the single largest
+# source of wrong numbers in this project (raw-vs-chat prompt, 0.9-vs-0.95
+# nucleus, 8k-vs-16k budget).
+#
+#   temperature     0.6
+#   top_p           0.95     wide nucleus on purpose: a ceiling claim ("the
+#                            base model cannot solve this") is only
+#                            conservative if the baseline had the tail
+#                            available. Narrowing top_p makes zero-correct
+#                            results easier to obtain and therefore weaker.
+#   top_k           -1       disabled, same reasoning.
+#   prompt_format   <model>_chat   ALWAYS pass the model's chat template for
+#                            an instruct model (qwen_chat / olmo_chat). The
+#                            raw-question runs are not a valid baseline.
+#   max_new_tokens  16384
+#   max_model_len   20480    = max_new + 4096 headroom. vLLM caps generation
+#                            at min(prompt_len + max_tokens, max_model_len),
+#                            so setting these equal silently clips the budget
+#                            by the prompt length (~2% math, ~9% code).
+#
+# Note: this matches Olmo-3-7B-Instruct's own generation_config exactly.
+# Qwen3-4B-Instruct-2507 ships T=0.7/top_p=0.8/top_k=20 — deliberately NOT
+# followed here, because that narrower envelope truncates the solution tail.
+#
+# RULES (learned the hard way — see the launcher-freeze note in
+# scripts/sample/_run_shard.sh):
+#   1. Pin temperature/top_p/max_new/max_model_len/prompt_format explicitly in
+#      each launcher. Do not rely on this file — it is mutable, and editing it
+#      once already made two "different" experiment arms differ by nothing but
+#      their submission date.
+#   2. Put the envelope in the run name (e.g. __t0.6_p0.95_chat__4k).
+#   3. Never continue an existing run dir under a different envelope.
+# ============================================================================
+
+temperature: 0.6
+top_p: 0.95
+top_k: -1
+num_rollouts: 1024
+# per-dataset max_new_tokens override in scripts; this is the fallback
+max_new_tokens: 16384
+seed_base: 1000   # per-rollout seed = seed_base + rollout_idx
+# how many top-logprobs to retain for offline entropy recomputation
+logprobs_top_k: 20
+# chunking: how many rollouts to run before flushing to disk (resume unit)
+flush_every: 64
+# vLLM knobs
+gpu_memory_utilization: 0.90
+max_model_len: 20480
+dtype: bfloat16
+tensor_parallel_size: 4
+# Phase-3 dynamic LoRA support
+enable_lora: false
+max_lora_rank: 16

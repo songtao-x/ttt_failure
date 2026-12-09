@@ -1,0 +1,104 @@
+# ===========================================================================
+# SDPO, PAPER-FAITHFUL SETTING, BINARY FEEDBACK  (ablation)   created 2026-08-24
+# ===========================================================================
+# Byte-for-byte identical to configs/ttt_uc_sdpo_paper__4k_p95.yaml except for
+# ONE line:
+#
+#     sdpo.feedback_mode: binary
+#
+# `f` becomes the bare correct/incorrect verdict
+# ("Verdict: WRONG ANSWER. Your program did not solve the problem.") instead of
+# the judge's report on the rollout's own program (verdict, first failing test,
+# expected vs actual output, stderr, TLE). Nothing else moves: same EMA teacher
+# (0.99), same kl_loss.weight 0.0, same k=8, same LoRA, same sampling envelope,
+# and the launchers pin the SAME 25-pid hard set the rich arm runs on. Anything
+# else changing would make the two arms differ in more than one variable and
+# the ablation would say nothing.
+#
+# WHAT THIS MEASURES. SDPO's claim is that a token-valued environment removes
+# the credit-assignment bottleneck of scalar RLVR. This arm keeps the whole
+# SDPO apparatus -- stopgrad self-teacher, reverse KL, EMA regularization --
+# and starves it of exactly the thing the paper says is load-bearing. If the
+# binary arm matches the rich arm, SDPO's lift on this loop is coming from the
+# self-distillation dynamics, not from reading the judge.
+#
+# CONSEQUENCE TO EXPECT, NOT A BUG: `f` is CONSTANT here. Every failed rollout,
+# every iteration, every problem gets the same sentence -- the until-correct
+# loop only ever trains on failures, so the "correct" branch never fires. The
+# loss is still nonzero (the teacher prompt carries the suffix, the student's
+# does not), but the teacher learns nothing about THIS rollout that the student
+# does not already know. The kept diagnosis still populates feedback_status in
+# the rollout log, so the syntax_error-drift collapse detector keeps working
+# and the per-iteration CPU cost stays matched to the rich arm.
+#
+# Inherited from the paper arm, restated so this file is readable alone:
+#  * sdpo.teacher_ema 0.99 -- without it student and teacher share weights and
+#    KL(student||teacher) has a degenerate optimum (drive the policy to a delta,
+#    loss 0, zero gradient). That fixed point is what swallowed the 45
+#    unregularized pids (top1_p -> 1.000, loss_sdpo -> 0.0000).
+#  * kl_loss.weight 0.0 -- the paper uses no reference-policy KL anchor;
+#    stability comes from the EMA teacher instead.
+#  * loop.k 8 -- closer to the paper's test-time batch (16) than the project
+#    default of 4; set to 8 per user instruction.
+#  * gpu_memory_utilization 0.30, not 0.45 -- this arm runs a second full
+#    forward (the teacher) and OOM'd at 0.45 on 2026-08-13.
+#  * Teacher context stays x + f, WITHOUT the student's attempt -- the paper
+#    warns that including it "biases the teacher towards the student's attempt,
+#    thereby reducing exploration".
+# ===========================================================================
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  layers_to_transform: null
+optim:
+  lr: 0.0001
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 10240
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+loop:
+  k: 8
+  max_iters: 1024
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.3
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+sdpo:
+  divergence: rkl
+  exec_timeout_s: 8.0
+  max_cases: 32
+  max_chars_per_field: 400
+  max_total_chars: 1500
+  teacher_ema: 0.99
+  # THE one variable under test. 'rich' everywhere else in the SDPO grid.
+  feedback_mode: binary
+kl_loss:
+  weight: 0.0
+  reference: base
+  chunk_size: 512
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000

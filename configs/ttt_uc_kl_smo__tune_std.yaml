@@ -1,0 +1,73 @@
+# ===========================================================================
+# PROJECT-STANDARD envelope fork of ttt_uc_kl_smo__tune.yaml  (created 2026-07-31)
+# ttt_uc_kl_smo__tune.yaml is already at top_p=0.95; this fork additionally raises
+# max_model_len 16384 -> 20480 so max_new_tokens=16384 is actually reachable
+# (vLLM caps at min(prompt_len + max_tokens, max_model_len)).
+# Used by the olympiad KL sweep so every cell is fully on-standard and
+# directly comparable to runs/base_standard/.
+# ===========================================================================
+# Until-correct TTT with smoothed-NL + KL anchor (4k-budget variant).
+# Per-update loss:
+#     L = -log(1 - p_y^alpha) + kl_loss.weight * L_KL
+# Same loop / sampling envelope as ttt_uc_kl__4k.yaml (T=0.6, top_p=0.9,
+# loop.max_iters=1024 -> up to 1024 * k = 4096 sampling attempts per problem
+# before giving up). Walltime in the launcher caps actual iters.
+# Default alpha = 0.5 (sqrt(p_y) smoothing). Default kl_weight = 1.0 to match
+# the kl1.0 family of launchers.
+
+lora:
+  r: 8
+  alpha: 16
+  dropout: 0.05
+  target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+  # Qwen3-4B has 36 layers. last-1/4 = 27..35; per-run override via --lora-layers.
+  layers_to_transform: [27, 28, 29, 30, 31, 32, 33, 34, 35]
+
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 4096
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 1024
+
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.45
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  # 32 so r=8/r=32 sweeps share the YAML; launcher also passes --max-lora-rank.
+  max_lora_rank: 32
+
+nl_loss:
+  variant: "nl_smo"
+  alpha: 0.5
+  mask: "all_gen"
+  weight_scheme: "uniform"
+  prob_clip: 1.0e-6
+
+kl_loss:
+  weight: 1.0
+  reference: "base"
+  chunk_size: 1024
+
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000

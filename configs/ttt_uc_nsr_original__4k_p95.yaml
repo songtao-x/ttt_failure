@@ -1,0 +1,83 @@
+# ---------------------------------------------------------------------------
+# TTT-PROFILE ALIGNMENT (2026-08-05): lora/optim/sampling capacity now matches
+# the tuned TTT arm exactly (r=32, alpha=64, ALL layers, max_seq_len=10240,
+# max_lora_rank=32, gpu_mem_util=0.45) so baseline-vs-TTT comparisons differ
+# only in the loss term. kl_loss.weight pinned to 1.0 for the same reason.
+# Previous asymmetric profile (r=8/alpha=16/layers 21-27/msl 4096) preserved
+# in the sibling *.pre_ttt_profile.bak file.
+# ---------------------------------------------------------------------------
+# ===========================================================================
+# PROJECT-STANDARD envelope fork of ttt_uc_nsr_original__4k.yaml  (created 2026-07-31)
+# Differs ONLY in the sampling block: top_p 0.9 -> 0.95, max_model_len
+# 16384 -> 20480 (so max_new_tokens=16384 is actually reachable).
+# Original kept unchanged so completed 0.9 runs stay reproducible.
+# ===========================================================================
+# Until-correct TTT with NSR (negative-sample REINFORCE, r=-1), literal
+# paper reproduction -- NO KL anchor.
+#
+# arXiv:2506.01347 ("The Surprising Effectiveness of Negative Reinforcement
+# in LLM Reasoning") states explicitly: "For PSR and NSR, we do not apply
+# KL penalty, which we find to result in better performance." This config
+# reproduces exactly that: kl_loss.weight = 0.0, everything else identical
+# to ttt_uc_nsr__4k.yaml (the project's KL-anchored, stabilized variant
+# used elsewhere) so the two differ ONLY in the anchor term.
+#
+# Caveat: the paper's NSR runs are batch RL over a full training set (many
+# prompts per step); this project's until-correct loop instead grinds on a
+# SINGLE problem for up to max_iters * k samples, with no cross-prompt
+# regularization. Removing the KL anchor here is a real collapse risk that
+# the paper's setting did not face -- the training loop's degradation
+# early-stop (iteration_degraded) is the safety net that halts before a
+# collapsed adapter is saved as "final". If a problem degrades before
+# solving, treat the run as a documented paper-faithful failure mode, not
+# a bug.
+#
+# 4k-budget variant (loop.max_iters=1024 -> up to 1024 * k = 4096 sampling
+# attempts per problem before giving up). Walltime in the launcher caps the
+# actual iters.
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules: ["q_proj", "k_proj", "v_proj", "o_proj"]
+  layers_to_transform: null   # ALL layers (matches tuned TTT arm)
+optim:
+  lr: 1.0e-4
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  micro_batch_size: 1
+  max_seq_len: 10240
+  bf16: true
+  grad_checkpointing: true
+  optimizer: adamw8bit
+
+loop:
+  k: 4
+  max_iters: 1024
+
+sampling:
+  temperature: 0.6
+  top_p: 0.95
+  top_k: -1
+  max_new_tokens: 16384
+  logprobs_top_k: 20
+  seed_base: 1000
+  tensor_parallel_size: 4
+  gpu_memory_utilization: 0.45
+  max_num_seqs: 16
+  max_num_batched_tokens: 8192
+  max_model_len: 20480
+  dtype: bfloat16
+  max_lora_rank: 32
+kl_loss:
+  weight: 1.0
+  reference: "base"
+  chunk_size: 1024
+
+eval:
+  enabled: true
+  max_eval_samples: 1024
+  eval_batch_size: 16
+  local_batch_size: 4
+  seed_base: 500000
