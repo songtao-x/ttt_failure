@@ -60,7 +60,6 @@ Build a hard cohort by grading the frozen model at the desired screening budget 
 | --- | --- | --- |
 | SMO with base-policy KL | `run_ttt_uc_kl_smo` | `ttt_uc_kl_smo__4k_p95.yaml` |
 | Gated SMO | `run_ttt_uc_kl_smo` | `smo_gated_gamma025.yaml` |
-| Flattening | `run_ttt_uc_kl_flatten` | `ttt_uc_kl_flatten__4k_p95.yaml` |
 | Unlikelihood | `run_ttt_uc_kl` | `ttt_uc_kl__4k_p95.yaml`, with `--kl-weight 0` for UL alone |
 | Negative sample reinforcement | `run_ttt_uc_nsr` | `ttt_uc_nsr_original__4k_p95.yaml` |
 | Entropy minimization | `run_ttt_uc_entropy_min` | `ttt_uc_entropy_min__4k_p95.yaml` |
